@@ -59,6 +59,8 @@ object AppUpdateManager {
 
     private const val GITHUB_LATEST_MANIFEST_URL =
         "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest/download/version.json"
+    private const val GITHUB_UPDATES_BRANCH_MANIFEST_URL =
+        "https://raw.githubusercontent.com/$GITHUB_OWNER/$GITHUB_REPO/updates/version.json"
     private const val GITHUB_RELEASES_API_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
 
@@ -88,7 +90,9 @@ object AppUpdateManager {
         }
 
         val release = withContext(Dispatchers.IO) {
-            fetchManifestFromGitHubRelease() ?: fetchReleaseFromGitHubApi()
+            fetchManifestFromUrl(GITHUB_LATEST_MANIFEST_URL)
+                ?: fetchManifestFromUrl(GITHUB_UPDATES_BRANCH_MANIFEST_URL)
+                ?: fetchReleaseFromGitHubApi()
         }
         if (release == null) {
             if (!silent) {
@@ -283,10 +287,10 @@ object AppUpdateManager {
         return null
     }
 
-    private fun fetchManifestFromGitHubRelease(): AppReleaseInfo? {
+    private fun fetchManifestFromUrl(manifestUrl: String): AppReleaseInfo? {
         return try {
             val conn = openHttpsWithRedirects(
-                startUrl = GITHUB_LATEST_MANIFEST_URL,
+                startUrl = "$manifestUrl?t=${System.currentTimeMillis()}",
                 connectTimeoutMs = 6_000,
                 readTimeoutMs = 6_000,
                 acceptHeader = "application/json"
