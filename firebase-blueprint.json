@@ -1,0 +1,355 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated user profile and active family group pointer.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown to family members",
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile photo URL",
+          "maxLength": 500
+        },
+        "activeFamilyId": {
+          "type": "string",
+          "description": "Current family group ID or empty string",
+          "maxLength": 64
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Hex color for map pin",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last update"
+        }
+      },
+      "required": ["uid", "displayName", "activeFamilyId", "avatarColor", "updatedAt"]
+    },
+    "FamilyInvite": {
+      "title": "Family Invite Lookup",
+      "description": "Exact-lookup invite code mapping to a family group ID.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "description": "Target family document ID",
+          "maxLength": 64
+        },
+        "familyName": {
+          "type": "string",
+          "description": "Display name of the family group",
+          "maxLength": 60
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Creator UID",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Server timestamp of creation"
+        }
+      },
+      "required": ["familyId", "familyName", "ownerId", "createdAt"]
+    },
+    "FamilyGroup": {
+      "title": "Family Group",
+      "description": "Private family circle with members and invite code.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Family circle name",
+          "maxLength": 60
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "8-character uppercase invite code",
+          "pattern": "^[A-Z2-9]{8}$"
+        },
+        "lastJoinProof": {
+          "type": "string",
+          "description": "Per-user invite code proof (INVITECODE_UID) submitted when joining",
+          "maxLength": 140
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of family creator",
+          "maxLength": 128
+        },
+        "memberIds": {
+          "type": "array",
+          "description": "UIDs of members in this family circle (max 20)",
+          "items": { "type": "string" }
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Server timestamp of creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last modification"
+        }
+      },
+      "required": ["name", "inviteCode", "ownerId", "memberIds", "createdAt", "updatedAt"]
+    },
+    "MemberLocation": {
+      "title": "Member Location",
+      "description": "Latest GPS coordinates, battery level, and SOS status of a family member.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Member UID matching document ID",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Member display name",
+          "maxLength": 60
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Hex color for member pin",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude (-90 to 90)"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude (-180 to 180)"
+        },
+        "accuracy": {
+          "type": "number",
+          "description": "GPS accuracy in meters"
+        },
+        "batteryLevel": {
+          "type": "number",
+          "description": "Battery percentage 0-100 or -1 if unsupported"
+        },
+        "isCharging": {
+          "type": "boolean",
+          "description": "Whether the device is currently charging"
+        },
+        "isSharing": {
+          "type": "boolean",
+          "description": "Whether live sharing is active"
+        },
+        "sosActive": {
+          "type": "boolean",
+          "description": "Whether an SOS alert is active"
+        },
+        "sosMessage": {
+          "type": "string",
+          "description": "Optional short emergency note",
+          "maxLength": 160
+        },
+        "connectionMode": {
+          "type": "string",
+          "description": "Source of location update (online, offline-sync, nearby)",
+          "pattern": "^(online|offline-sync|nearby)$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of update"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarColor",
+        "lat",
+        "lng",
+        "accuracy",
+        "batteryLevel",
+        "isCharging",
+        "isSharing",
+        "sosActive",
+        "sosMessage",
+        "connectionMode",
+        "updatedAt"
+      ]
+    },
+    "SosAlert": {
+      "title": "SOS Alert",
+      "description": "Emergency check-in alert sent to family members.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Sender UID",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Sender display name",
+          "maxLength": 60
+        },
+        "message": {
+          "type": "string",
+          "description": "Optional SOS note",
+          "maxLength": 200
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude at SOS trigger"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude at SOS trigger"
+        },
+        "batteryLevel": {
+          "type": "number",
+          "description": "Battery percentage at SOS trigger (-1 if unsupported)"
+        },
+        "status": {
+          "type": "string",
+          "description": "Alert state (active or resolved)",
+          "pattern": "^(active|resolved)$"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Server timestamp of alert creation"
+        },
+        "resolvedAt": {
+          "type": "string",
+          "description": "Optional timestamp when marked safe"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "message",
+        "lat",
+        "lng",
+        "batteryLevel",
+        "status",
+        "createdAt"
+      ]
+    },
+    "FamilyMember": {
+      "title": "Family Member Directory Entry",
+      "description": "Always-visible family member profile inside a circle, including connected network label and battery even before GPS is acquired.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Member UID matching document ID (immutable)",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the family list",
+          "maxLength": 60
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Hex color for avatar/pin",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "networkLabel": {
+          "type": "string",
+          "description": "Connected network label (Wi-Fi SSID, carrier, or offline)",
+          "maxLength": 64
+        },
+        "batteryLevel": {
+          "type": "number",
+          "description": "Battery percentage 0-100 or -1 if unsupported"
+        },
+        "isCharging": {
+          "type": "boolean",
+          "description": "Whether the device is charging"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last update"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarColor",
+        "networkLabel",
+        "batteryLevel",
+        "isCharging",
+        "updatedAt"
+      ]
+    },
+    "LocatePing": {
+      "title": "On-Demand Live Locate Ping",
+      "description": "Lightweight request written by a family member when tapping another member to request an immediate fresh GPS update.",
+      "type": "object",
+      "properties": {
+        "targetUserId": {
+          "type": "string",
+          "description": "UID of the family member being located (matching doc ID, immutable)",
+          "maxLength": 128
+        },
+        "requesterId": {
+          "type": "string",
+          "description": "UID of the family member requesting the live location",
+          "maxLength": 128
+        },
+        "requesterName": {
+          "type": "string",
+          "description": "Display name of requester",
+          "maxLength": 60
+        },
+        "requestedAt": {
+          "type": "string",
+          "description": "Server timestamp of ping request"
+        }
+      },
+      "required": [
+        "targetUserId",
+        "requesterId",
+        "requesterName",
+        "requestedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private user profile storing display name and active family circle ID."
+    },
+    "/invites/{inviteCode}": {
+      "schema": "FamilyInvite",
+      "description": "Exact-ID lookup table mapping 8-char invite codes to family IDs."
+    },
+    "/families/{familyId}": {
+      "schema": "FamilyGroup",
+      "description": "Family circle metadata and authorized member list."
+    },
+    "/families/{familyId}/members/{userId}": {
+      "schema": "FamilyMember",
+      "description": "Always-visible family member directory entries with name, avatar, battery, and connected network."
+    },
+    "/families/{familyId}/locations/{userId}": {
+      "schema": "MemberLocation",
+      "description": "Each family member's live GPS location, battery level, and SOS status."
+    },
+    "/families/{familyId}/locatePings/{targetUserId}": {
+      "schema": "LocatePing",
+      "description": "On-demand live location refresh requests sent when tapping a family member."
+    },
+    "/families/{familyId}/sosAlerts/{alertId}": {
+      "schema": "SosAlert",
+      "description": "History of SOS emergency alerts triggered inside the family circle."
+    }
+  }
+}

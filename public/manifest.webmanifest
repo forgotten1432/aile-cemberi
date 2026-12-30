@@ -1,0 +1,41 @@
+{
+  "id": "/",
+  "name": "ئائىلە چەمبىرى — ئائىلە ئورنى ۋە جىددىي ياردەم",
+  "short_name": "ئائىلە چەمبىرى",
+  "description": "ئائىلە ئەزالىرى ئۈچۈن تورسىزمۇ ئىشلەيدىغان ئورۇن ھەمبەھىرلەش، تېلېفون توكى كۆزىتىش ۋە جىددىي ياردەم (SOS) ئەپى.",
+  "lang": "ug",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f5f4ef",
+  "theme_color": "#0f5c46",
+  "categories": ["navigation", "lifestyle", "utilities"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

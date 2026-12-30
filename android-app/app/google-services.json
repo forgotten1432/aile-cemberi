@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "277183704802",
+    "project_id": "carbide-glider-t4flp",
+    "storage_bucket": "carbide-glider-t4flp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:277183704802:android:1a190a150cfd39c2b838bb",
+        "android_client_info": {
+          "package_name": "com.ailecemberi.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "277183704802-68c4altv9e1ve911uhsq9647pc92gt25.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ailecemberi.app",
+            "certificate_hash": "35d29f12f763ca88ece82cfd94ef7216617728fb"
+          }
+        },
+        {
+          "client_id": "277183704802-j007c668aq5ls7svm6a1joa3opa5s1k1.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDZCkrwQ1Ci1asAvqr3T0mRtsrU6HdDXcE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "277183704802-j007c668aq5ls7svm6a1joa3opa5s1k1.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
