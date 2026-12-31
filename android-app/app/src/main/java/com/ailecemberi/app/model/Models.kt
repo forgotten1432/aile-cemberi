@@ -100,9 +100,10 @@ data class MyDeviceState(
     val displayName: String = "ئائىلە ئەزاسى",
     val activeFamilyId: String = "",
     val familyCode: String = "",
-    // Always-on automatic live family tracking by default once inside a family circle
     val isCloudSharing: Boolean = true,
     val autoFallbackEnabled: Boolean = true,
+    // Strictly OFF by default: app uses ZERO GPS and ZERO background services when idle!
+    val backgroundListenerEnabled: Boolean = false,
     val manualMeshPinned: Boolean = false,
     val activeTransportMode: TransportMode = TransportMode.OFFLINE_ALTERNATIVES,
     val locatingTargetId: String? = null,

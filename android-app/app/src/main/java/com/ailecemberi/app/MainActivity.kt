@@ -81,10 +81,6 @@ class MainActivity : ComponentActivity() {
     ) {
         refreshPermissionFlags()
         networkMonitor.restart()
-        if (hasLocationPermission()) {
-            fetchSingleGpsFix()
-            ensureAutoGuardianRunning()
-        }
     }
 
     private val googleSignInLauncher = registerForActivityResult(
@@ -188,8 +184,9 @@ class MainActivity : ComponentActivity() {
                     onRefreshAll = { refreshAllFamilyNow() },
                     onToggleAutoSharing = { toggleAutoSharing() },
                     onToggleAutoFallback = { toggleAutoFallback() },
+                    onToggleBackgroundListener = { toggleBackgroundListener() },
                     onToggleManualMesh = { toggleManualMesh() },
-                    onRefreshGps = { fetchSingleGpsFix() },
+                    onRefreshGps = { fetchSingleGpsFix(publishToCloud = false) },
                     onScanQrCode = { launchQrScanner() },
                     onTriggerSos = { note, openSms -> triggerSos(note, openSms) },
                     onClearSos = { clearSos() },
@@ -215,12 +212,10 @@ class MainActivity : ComponentActivity() {
         networkMonitor.start()
         batteryMonitor.start()
         firebaseAuth.addAuthStateListener(authStateListener)
-        if (hasLocationPermission()) {
-            fetchSingleGpsFix()
-            ensureAutoGuardianRunning()
-        }
+        // ZERO automatic GPS on launch! Only start optional background listener if user explicitly enabled it.
+        syncBackgroundListenerState()
         if (firebaseAuth.currentUser != null) {
-            startCloudPolling()
+            startForegroundPingWatch()
         }
         // Automatically check for new app releases silently in background
         lifecycleScope.launch {
@@ -243,10 +238,12 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun ensureAutoGuardianRunning() {
+    private fun syncBackgroundListenerState() {
         val st = AppStateRepository.myState.value
-        if (hasLocationPermission() && (st.isCloudSharing || st.autoFallbackEnabled)) {
-            OfflineMeshService.startAutoGuardian(this)
+        if (st.backgroundListenerEnabled && hasLocationPermission()) {
+            OfflineMeshService.startBackgroundListener(this)
+        } else if (!st.manualMeshPinned && !st.sosActive) {
+            OfflineMeshService.stopAll(this)
         }
     }
 
@@ -298,16 +295,15 @@ class MainActivity : ComponentActivity() {
                 if (profile.activeFamilyId.isNotBlank()) {
                     val fam = FirestoreCloudClient.getFamilyGroup(profile.activeFamilyId)
                     AppStateRepository.updateCloudFamily(fam)
-                    // Immediately publish own member directory card + GPS if available
-                    pushOwnMemberCardAndLocation(force = true)
+                    // Update member directory card (name/network/battery, NO GPS!) and load family once
+                    pushOwnMemberCardOnly()
                     refreshCloudFamilyData()
-                    ensureAutoGuardianRunning()
+                    checkAndAnswerIncomingPingOnce()
                 } else {
                     AppStateRepository.updateCloudFamily(null)
                 }
-                startCloudPolling()
+                startForegroundPingWatch()
             } catch (_: Exception) {
-                // Offline startup: keep cached family, members & cloud locations intact
                 AppStateRepository.updateAuthUser(
                     uid = user.uid,
                     email = user.email,
@@ -316,25 +312,39 @@ class MainActivity : ComponentActivity() {
                     activeFamilyId = AppStateRepository.cloudFamily.value?.id ?: "",
                     avatarColorHex = FirestoreCloudClient.colorForUid(user.uid)
                 )
-                startCloudPolling()
-                ensureAutoGuardianRunning()
+                startForegroundPingWatch()
             }
         }
     }
 
-    private fun startCloudPolling() {
+    /**
+     * Lightweight foreground-only watcher: checks ONLY 1 tiny document (locatePings/{myUid})
+     * every 8 seconds while the app is open on screen. ZERO GPS and ZERO full-family polling!
+     */
+    private fun startForegroundPingWatch() {
         if (cloudPollingJob?.isActive == true) return
         cloudPollingJob = lifecycleScope.launch {
             while (isActive) {
-                val st = AppStateRepository.myState.value
-                val famId = AppStateRepository.cloudFamily.value?.id ?: st.activeFamilyId
-                if (firebaseAuth.currentUser != null && st.networkKind != NetworkKind.OFFLINE && famId.isNotBlank()) {
-                    if (st.isCloudSharing || st.pendingCloudSync) {
-                        pushOwnMemberCardAndLocation(force = false)
-                    }
-                    refreshCloudFamilyData()
-                }
                 delay(8_000L)
+                checkAndAnswerIncomingPingOnce()
+            }
+        }
+    }
+
+    private suspend fun checkAndAnswerIncomingPingOnce() {
+        val user = firebaseAuth.currentUser ?: return
+        val st = AppStateRepository.myState.value
+        val famId = AppStateRepository.cloudFamily.value?.id ?: st.activeFamilyId
+        if (famId.isBlank() || st.networkKind == NetworkKind.OFFLINE || !st.isCloudSharing) return
+
+        val ping = runCatching { FirestoreCloudClient.fetchMyLocatePing(famId, user.uid) }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        if ((now - ping.requestedAtMs) <= 180_000L) {
+            // Someone explicitly tapped our name -> grab ONE single GPS fix, upload it, clear ping, release GPS!
+            fetchSingleGpsFix(publishToCloud = true) {
+                lifecycleScope.launch {
+                    runCatching { FirestoreCloudClient.clearMyLocatePing(famId, user.uid) }
+                }
             }
         }
     }
@@ -345,32 +355,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshAllFamilyNow() {
-        fetchSingleGpsFix()
         val st = AppStateRepository.myState.value
         if (st.networkKind != NetworkKind.OFFLINE && firebaseAuth.currentUser != null) {
             lifecycleScope.launch {
-                pushOwnMemberCardAndLocation(force = true)
+                pushOwnMemberCardOnly()
                 refreshCloudFamilyData()
+                checkAndAnswerIncomingPingOnce()
             }
-        } else if (hasCorePermissions) {
+        } else if (hasCorePermissions && st.autoFallbackEnabled) {
             OfflineMeshService.triggerLocateBurst(this)
         }
     }
 
     /**
-     * Silent, fast, result-oriented live locate cascade:
-     * Under the hood: Wi-Fi/Internet live ping -> automatic Bluetooth/Wi-Fi Direct burst -> cached fallback.
-     * On screen: Only shows a clean subtle "يېڭىلىنىۋاتىدۇ..." while updating, then immediately displays the fresh result.
+     * Strictly On-Demand Member Locate:
+     * - Nothing runs when idle.
+     * - Tapping yourself grabs ONE single GPS fix and updates your pin.
+     * - Tapping another member sends ONE locatePing, then polls ONLY that single member's location doc.
+     * - Only if offline (or no cloud reply after ~3s with fallback enabled) runs a short 20s Bluetooth burst.
      */
     private fun locateMemberWithCascade(peer: FamilyPeer) {
         activeLocateJob?.cancel()
         val myUid = firebaseAuth.currentUser?.uid
         if (myUid != null && peer.id == myUid) {
             AppStateRepository.setLocatingState(peer.id, "يېڭىلىنىۋاتىدۇ...")
-            fetchSingleGpsFix()
-            activeLocateJob = lifecycleScope.launch {
-                pushOwnMemberCardAndLocation(force = true)
-                delay(900L)
+            fetchSingleGpsFix(publishToCloud = true) {
                 AppStateRepository.setLocatingState(null, "")
             }
             return
@@ -389,48 +398,45 @@ class MainActivity : ComponentActivity() {
             AppStateRepository.setLocatingState(peer.id, "يېڭىلىنىۋاتىدۇ...")
 
             if (isOnline && isCloudMember) {
-                // Fire live ping immediately in parallel with fast location polling
-                launch {
-                    runCatching {
-                        FirestoreCloudClient.sendLocatePing(
-                            familyId = famId,
-                            targetUserId = peer.id,
-                            requesterId = myUid!!,
-                            requesterName = st.displayName
-                        )
-                    }
+                // 1. Send locate ping and wait for confirmation (~150ms) before polling
+                runCatching {
+                    FirestoreCloudClient.sendLocatePing(
+                        familyId = famId,
+                        targetUserId = peer.id,
+                        requesterId = myUid!!,
+                        requesterName = st.displayName
+                    )
                 }
 
                 var meshBurstStarted = false
-                val staleOnline = !peer.hasLocation || (System.currentTimeMillis() - peer.updatedAtMs) > 45_000L
 
+                // 2. Poll ONLY this single member's location doc (1 tiny GET per step)
                 for (step in 0 until 6) {
-                    runCatching {
-                        val locs = FirestoreCloudClient.fetchFamilyLocations(famId)
-                        AppStateRepository.updateCloudLocations(locs)
-                    }
-                    val latest = AppStateRepository.peers.value.firstOrNull { it.id == peer.id }
-                    if (latest != null && latest.hasLocation &&
-                        (!hadLocationInitially || latest.updatedAtMs > initialUpdatedAt)
-                    ) {
-                        AppStateRepository.setLocatingState(null, "")
-                        return@launch
+                    delay(1_500L)
+                    val fetched = runCatching {
+                        FirestoreCloudClient.fetchSingleMemberLocation(famId, peer.id)
+                    }.getOrNull()
+                    if (fetched != null) {
+                        AppStateRepository.upsertSingleCloudLocation(fetched)
+                        if (!hadLocationInitially || fetched.updatedAtMs > initialUpdatedAt) {
+                            AppStateRepository.setLocatingState(null, "")
+                            return@launch
+                        }
                     }
 
-                    // Silently trigger automatic Bluetooth/Wi-Fi Direct search in background if no fast cloud reply
-                    if (!meshBurstStarted && (step == 1 || (staleOnline && step == 0)) && hasCorePermissions) {
+                    // Short 20s on-demand Bluetooth/Wi-Fi Direct burst ONLY if no cloud reply after ~3s
+                    if (!meshBurstStarted && step == 1 && st.autoFallbackEnabled && hasCorePermissions) {
                         meshBurstStarted = true
                         OfflineMeshService.triggerLocateBurst(this@MainActivity, peer.displayName)
                     }
-                    delay(1_800L)
                 }
                 AppStateRepository.setLocatingState(null, "")
             } else {
-                // Silent automatic offline Bluetooth / Wi-Fi Direct search
-                if (hasCorePermissions) {
+                // Offline on-demand 20s Bluetooth / Wi-Fi Direct search
+                if (st.autoFallbackEnabled && hasCorePermissions) {
                     OfflineMeshService.triggerLocateBurst(this@MainActivity, peer.displayName)
                     for (step in 0 until 5) {
-                        delay(1_800L)
+                        delay(1_600L)
                         val latest = AppStateRepository.peers.value.firstOrNull { it.id == peer.id }
                         if (latest != null && latest.hasLocation &&
                             (!hadLocationInitially || latest.updatedAtMs > initialUpdatedAt)
@@ -462,6 +468,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private suspend fun pushOwnMemberCardOnly() {
+        val user = firebaseAuth.currentUser ?: return
+        val st = AppStateRepository.myState.value
+        val famId = AppStateRepository.cloudFamily.value?.id ?: st.activeFamilyId
+        if (famId.isBlank() || st.networkKind == NetworkKind.OFFLINE) return
+        runCatching {
+            FirestoreCloudClient.upsertFamilyMemberCard(
+                familyId = famId,
+                uid = user.uid,
+                displayName = st.displayName,
+                avatarColorHex = st.avatarColorHex,
+                networkLabel = st.networkLabel,
+                batteryLevel = st.batteryLevel,
+                isCharging = st.isCharging
+            )
+        }
+    }
+
     private suspend fun pushOwnMemberCardAndLocation(
         force: Boolean = false,
         isOfflineSync: Boolean = false,
@@ -479,18 +503,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // Always keep own member directory card fresh (name, Wi-Fi SSID, battery)
-        runCatching {
-            FirestoreCloudClient.upsertFamilyMemberCard(
-                familyId = famId,
-                uid = user.uid,
-                displayName = st.displayName,
-                avatarColorHex = st.avatarColorHex,
-                networkLabel = st.networkLabel,
-                batteryLevel = st.batteryLevel,
-                isCharging = st.isCharging
-            )
-        }
+        pushOwnMemberCardOnly()
 
         val lat = st.lat ?: return
         val lng = st.lng ?: return
@@ -539,11 +552,7 @@ class MainActivity : ComponentActivity() {
                 )
                 AppStateRepository.setCloudSharing(true)
                 AppStateRepository.updateCloudFamily(fam)
-                if (hasLocationPermission()) {
-                    fetchSingleGpsFix()
-                    ensureAutoGuardianRunning()
-                }
-                pushOwnMemberCardAndLocation(force = true)
+                pushOwnMemberCardOnly()
                 refreshCloudFamilyData()
                 Toast.makeText(
                     this@MainActivity,
@@ -583,15 +592,11 @@ class MainActivity : ComponentActivity() {
                 )
                 AppStateRepository.setCloudSharing(true)
                 AppStateRepository.updateCloudFamily(fam)
-                if (hasLocationPermission()) {
-                    fetchSingleGpsFix()
-                    ensureAutoGuardianRunning()
-                }
-                pushOwnMemberCardAndLocation(force = true)
+                pushOwnMemberCardOnly()
                 refreshCloudFamilyData()
                 Toast.makeText(
                     this@MainActivity,
-                    "«${fam.name}» گۇرۇپپىسىغا قوشۇلدىڭىز! جانلىق ئورۇن ئاپتوماتىك ئېچىلدى.",
+                    "«${fam.name}» گۇرۇپپىسىغا قوشۇلدىڭىز!",
                     Toast.LENGTH_LONG
                 ).show()
             } catch (e: Exception) {
@@ -643,7 +648,7 @@ class MainActivity : ComponentActivity() {
                         avatarColorHex = st.avatarColorHex
                     )
                 }
-                pushOwnMemberCardAndLocation(force = true)
+                pushOwnMemberCardOnly()
             }
         }
         Toast.makeText(this, "تەڭشەكلەر ساقلاندى", Toast.LENGTH_SHORT).show()
@@ -652,33 +657,28 @@ class MainActivity : ComponentActivity() {
     private fun toggleAutoSharing() {
         val next = !AppStateRepository.myState.value.isCloudSharing
         AppStateRepository.setCloudSharing(next)
-        if (next) {
-            if (!hasLocationPermission()) {
-                requestCorePermissions()
-            } else {
-                fetchSingleGpsFix()
-                ensureAutoGuardianRunning()
-                lifecycleScope.launch { pushOwnMemberCardAndLocation(force = true, sharingOverride = true) }
-            }
-            Toast.makeText(this, "ئاپتوماتىك جانلىق ئورۇن ئېچىلدى", Toast.LENGTH_SHORT).show()
-        } else {
-            lifecycleScope.launch { pushOwnMemberCardAndLocation(force = true, sharingOverride = false) }
-            Toast.makeText(this, "ئاپتوماتىك جانلىق ئورۇن ۋاقىتلىق توختىتىلدى", Toast.LENGTH_SHORT).show()
+        if (next && !hasLocationPermission()) {
+            requestCorePermissions()
         }
     }
 
     private fun toggleAutoFallback() {
         val next = !AppStateRepository.myState.value.autoFallbackEnabled
         AppStateRepository.setAutoFallbackEnabled(next)
-        if (next && hasLocationPermission()) {
-            ensureAutoGuardianRunning()
+    }
+
+    private fun toggleBackgroundListener() {
+        val next = !AppStateRepository.myState.value.backgroundListenerEnabled
+        AppStateRepository.setBackgroundListenerEnabled(next)
+        if (next) {
+            if (!hasLocationPermission()) {
+                requestCorePermissions()
+            } else {
+                OfflineMeshService.startBackgroundListener(this)
+            }
+        } else {
+            OfflineMeshService.stopAll(this)
         }
-        Toast.makeText(
-            this,
-            if (next) "تور يوق چاغدا تورسىز Bluetooth/Wi-Fi Direct ئاپتوماتىك قوزغىلىدۇ"
-            else "ئاپتوماتىك تورسىز تور ئۆچۈرۈلدى",
-            Toast.LENGTH_SHORT
-        ).show()
     }
 
     private fun toggleManualMesh() {
@@ -767,13 +767,16 @@ class MainActivity : ComponentActivity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun fetchSingleGpsFix() {
+    private fun fetchSingleGpsFix(
+        publishToCloud: Boolean = false,
+        onDone: (() -> Unit)? = null
+    ) {
         if (!hasLocationPermission()) {
             requestCorePermissions()
+            onDone?.invoke()
             return
         }
         val fused = LocationServices.getFusedLocationProviderClient(this)
-        // Instant cached fix so the user's dot appears on the map in <30ms
         if (AppStateRepository.myState.value.lat == null) {
             fused.lastLocation.addOnSuccessListener { quickLoc ->
                 if (quickLoc != null && AppStateRepository.myState.value.lat == null) {
@@ -787,8 +790,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         val cts = CancellationTokenSource()
+        val cancelJob = lifecycleScope.launch {
+            delay(8_000L)
+            runCatching { cts.cancel() }
+        }
         fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
             .addOnSuccessListener { loc ->
+                cancelJob.cancel()
                 if (loc != null) {
                     AppStateRepository.updateLocation(
                         loc.latitude,
@@ -799,18 +807,28 @@ class MainActivity : ComponentActivity() {
                     if (AppStateRepository.myState.value.meshRunning) {
                         OfflineMeshService.broadcastNow(this)
                     }
-                    if (AppStateRepository.myState.value.isCloudSharing) {
-                        lifecycleScope.launch { pushOwnMemberCardAndLocation(force = true) }
+                    if (publishToCloud) {
+                        lifecycleScope.launch {
+                            pushOwnMemberCardAndLocation(force = true)
+                            onDone?.invoke()
+                        }
+                    } else {
+                        onDone?.invoke()
                     }
                 } else {
-                    fallbackLastKnownGps()
+                    fallbackLastKnownGps(publishToCloud)
+                    onDone?.invoke()
                 }
             }
-            .addOnFailureListener { fallbackLastKnownGps() }
+            .addOnFailureListener {
+                cancelJob.cancel()
+                fallbackLastKnownGps(publishToCloud)
+                onDone?.invoke()
+            }
     }
 
     @SuppressLint("MissingPermission")
-    private fun fallbackLastKnownGps() {
+    private fun fallbackLastKnownGps(publishToCloud: Boolean = false) {
         if (!hasLocationPermission()) return
         val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return
         val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
@@ -822,8 +840,8 @@ class MainActivity : ComponentActivity() {
                 loc.accuracy,
                 System.currentTimeMillis()
             )
-            if (AppStateRepository.myState.value.isCloudSharing) {
-                lifecycleScope.launch { pushOwnMemberCardAndLocation(force = false) }
+            if (publishToCloud) {
+                lifecycleScope.launch { pushOwnMemberCardAndLocation(force = true) }
             }
         }
     }
@@ -831,7 +849,7 @@ class MainActivity : ComponentActivity() {
     private fun triggerSos(note: String, openSms: Boolean) {
         AppStateRepository.updateSos(active = true, message = note)
         if (hasLocationPermission()) {
-            fetchSingleGpsFix()
+            fetchSingleGpsFix(publishToCloud = true)
         }
         if (AppStateRepository.myState.value.meshRunning) {
             OfflineMeshService.broadcastNow(this)

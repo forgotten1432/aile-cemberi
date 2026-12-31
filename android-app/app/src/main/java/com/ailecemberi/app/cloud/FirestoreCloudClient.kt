@@ -454,6 +454,38 @@ object FirestoreCloudClient {
         )
     }
 
+    suspend fun clearMyLocatePing(familyId: String, myUid: String) = withContext(Dispatchers.IO) {
+        if (familyId.isBlank() || myUid.isBlank()) return@withContext
+        deleteDocument("families/$familyId/locatePings/$myUid")
+    }
+
+    suspend fun fetchSingleMemberLocation(familyId: String, targetUid: String): FamilyPeer? = withContext(Dispatchers.IO) {
+        if (familyId.isBlank() || targetUid.isBlank()) return@withContext null
+        val doc = getDocument("families/$familyId/locations/$targetUid") ?: return@withContext null
+        val fields = doc.optJSONObject("fields") ?: return@withContext null
+        val lat = fields.dbl("lat") ?: return@withContext null
+        val lng = fields.dbl("lng") ?: return@withContext null
+        val updatedAtMs = fields.tsMillis("updatedAt")
+        val fresh = (System.currentTimeMillis() - updatedAtMs) <= 180_000L
+        FamilyPeer(
+            id = fields.str("userId").ifBlank { targetUid },
+            displayName = fields.str("displayName").ifBlank { "ئائىلە ئەزاسى" },
+            lat = lat,
+            lng = lng,
+            hasLocation = true,
+            isLiveOnline = fresh,
+            accuracyMeters = (fields.dbl("accuracy") ?: 20.0).toFloat(),
+            batteryLevel = fields.intOrDefault("batteryLevel", -1),
+            isCharging = fields.bool("isCharging"),
+            sosActive = fields.bool("sosActive"),
+            sosMessage = fields.str("sosMessage"),
+            avatarColorHex = fields.str("avatarColor").ifBlank { "#0F5C46" },
+            source = PeerSource.CLOUD,
+            hops = 0,
+            updatedAtMs = updatedAtMs
+        )
+    }
+
     suspend fun publishMemberLocation(
         familyId: String,
         uid: String,

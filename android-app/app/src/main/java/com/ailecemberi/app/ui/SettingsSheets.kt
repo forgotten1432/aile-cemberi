@@ -346,6 +346,7 @@ fun ControlCenterSheet(
     onLeaveFamily: () -> Unit,
     onToggleAutoSharing: () -> Unit,
     onToggleAutoFallback: () -> Unit,
+    onToggleBackgroundListener: () -> Unit,
     onSaveDisplayName: (name: String, meshCode: String) -> Unit,
     onOpenRadar: () -> Unit,
     onRefreshGps: () -> Unit,
@@ -426,7 +427,8 @@ fun ControlCenterSheet(
                         onSignInGoogle = onSignInGoogle,
                         onSignOutGoogle = onSignOutGoogle,
                         onToggleAutoSharing = onToggleAutoSharing,
-                        onToggleAutoFallback = onToggleAutoFallback
+                        onToggleAutoFallback = onToggleAutoFallback,
+                        onToggleBackgroundListener = onToggleBackgroundListener
                     )
 
                     ControlSheetPage.GROUP -> GroupSubPage(
@@ -489,7 +491,8 @@ private fun SettingsMenuRoot(
     onSignInGoogle: () -> Unit,
     onSignOutGoogle: () -> Unit,
     onToggleAutoSharing: () -> Unit,
-    onToggleAutoFallback: () -> Unit
+    onToggleAutoFallback: () -> Unit,
+    onToggleBackgroundListener: () -> Unit
 ) {
     val hasUpdate = updateState.status == UpdateStatus.AVAILABLE ||
         updateState.status == UpdateStatus.DOWNLOADING ||
@@ -600,8 +603,8 @@ private fun SettingsMenuRoot(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("جانلىق ئورۇن يېڭىلاش", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
-                        Text("ئائىلە ئەزالىرى باسقاندا ھازىرقى ئورنۇڭىز كۆرۈنىدۇ", fontSize = 11.sp, color = TextSecondary)
+                        Text("ئورۇن تەلىپىگە جاۋاب بېرىش", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                        Text("ئائىلە ئەزاسى ئىسمىڭىزنى باسقاندىلا بىر قېتىم GPS يوللايدۇ", fontSize = 11.sp, color = TextSecondary)
                     }
                     Switch(
                         checked = myState.isCloudSharing,
@@ -618,8 +621,26 @@ private fun SettingsMenuRoot(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("تورسىز ئاپتوماتىك زاپاسلاش", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
-                        Text("تور ئۈزۈلسە Bluetooth / Wi-Fi Direct ئۆزلۈكىدىن ئېچىلىدۇ", fontSize = 11.sp, color = TextSecondary)
+                        Text("ئارقا سۇپىدا چاقىرىق تىڭشاش", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                        Text("ئادەتتە ئۆچۈك · ئاچسىڭىز ئەپ تاقاق ۋاقىتتىمۇ چاقىرىققا جاۋاب بېرىدۇ (GPS ئۆچۈك تۇرىدۇ)", fontSize = 11.sp, color = TextSecondary)
+                    }
+                    Switch(
+                        checked = myState.backgroundListenerEnabled,
+                        onCheckedChange = { onToggleBackgroundListener() },
+                        colors = SwitchDefaults.colors(checkedTrackColor = BrandPrimary)
+                    )
+                }
+                HorizontalDivider(color = HairlineDivider, modifier = Modifier.padding(horizontal = 16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تور يوق چاغدا يېقىن ئىزدەش", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                        Text("تورسىز ئەزانى باسقاندىلا 20 سېكۇنت Bluetooth بىلەن ئىزدەيدۇ", fontSize = 11.sp, color = TextSecondary)
                     }
                     Switch(
                         checked = myState.autoFallbackEnabled,

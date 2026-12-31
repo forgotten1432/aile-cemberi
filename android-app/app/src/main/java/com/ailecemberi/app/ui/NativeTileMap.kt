@@ -417,12 +417,14 @@ fun NativeInteractiveMap(
             }
         }
 
-        // LAYER 2: Lightweight Animated Pins & Pulse Overlay Canvas (never re-draws tiles!)
+        // LAYER 2: Zero-Idle-Cost Pin Overlay Canvas (0 FPS when idle; animates ONLY during active locate or SOS!)
+        val isActivelyLocating = myState.locatingTargetId != null && myState.locatingStatusUg.isNotBlank()
         MapMarkersOverlay(
             myLat = myState.lat,
             myLng = myState.lng,
             locatedPeers = locatedPeers,
             selectedPeerId = selectedPeerId,
+            isActivelyLocating = isActivelyLocating,
             centerLat = centerLat,
             centerLng = centerLng,
             zoom = zoom,
@@ -527,6 +529,7 @@ private fun MapMarkersOverlay(
     myLng: Double?,
     locatedPeers: List<FamilyPeer>,
     selectedPeerId: String?,
+    isActivelyLocating: Boolean,
     centerLat: Double,
     centerLng: Double,
     zoom: Double,
@@ -536,17 +539,21 @@ private fun MapMarkersOverlay(
     badgeBgPaint: Paint,
     avatarTextPaint: Paint
 ) {
-    val hasActivePulse = selectedPeerId != null || locatedPeers.any { it.sosActive } || myLat != null
-    val infiniteTransition = rememberInfiniteTransition(label = "pinPulse")
-    val pulseProgress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseWave"
-    )
+    val shouldAnimatePulse = isActivelyLocating || locatedPeers.any { it.sosActive }
+    val pulseProgress = if (shouldAnimatePulse) {
+        val infiniteTransition = rememberInfiniteTransition(label = "pinPulse")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulseWave"
+        ).value
+    } else {
+        -1f
+    }
 
     val orderedPeers = remember(locatedPeers, selectedPeerId) {
         locatedPeers.sortedBy { if (it.id == selectedPeerId) 1 else 0 }
@@ -558,21 +565,15 @@ private fun MapMarkersOverlay(
         val topLeftWorldX = centerWorldX - size.width / 2.0
         val topLeftWorldY = centerWorldY - effectiveCenterY
 
-        // Self blue-cobalt dot (Samsung Find / Apple Find My crisp dot)
+        // Self blue dot (static calm halo when idle -> 0 GPU cost!)
         if (myLat != null && myLng != null) {
             val (wx, wy) = latLngToWorldPx(myLat, myLng, zoom)
             val sx = (wx - topLeftWorldX).toFloat()
             val sy = (wy - topLeftWorldY).toFloat()
-            if (hasActivePulse) {
-                drawCircle(
-                    color = BrandPrimary.copy(alpha = (1f - pulseProgress) * 0.28f),
-                    radius = 20f + pulseProgress * 46f,
-                    center = Offset(sx, sy)
-                )
-            }
-            drawCircle(color = Color(0x280F172A), radius = 23f, center = Offset(sx, sy + 2.5f))
-            drawCircle(color = Color.White, radius = 20f, center = Offset(sx, sy))
-            drawCircle(color = BrandPrimary, radius = 13.5f, center = Offset(sx, sy))
+            drawCircle(color = BrandPrimary.copy(alpha = 0.16f), radius = 34f, center = Offset(sx, sy))
+            drawCircle(color = Color(0x280F172A), radius = 22f, center = Offset(sx, sy + 2.5f))
+            drawCircle(color = Color.White, radius = 19f, center = Offset(sx, sy))
+            drawCircle(color = BrandPrimary, radius = 13f, center = Offset(sx, sy))
         }
 
         val screenPts = ArrayList<Pair<FamilyPeer, Offset>>(orderedPeers.size)
@@ -587,18 +588,26 @@ private fun MapMarkersOverlay(
                 Color(android.graphics.Color.parseColor(peer.avatarColorHex))
             }.getOrDefault(BrandPrimary)
 
-            if (peer.sosActive) {
+            if (peer.sosActive && pulseProgress >= 0f) {
                 drawCircle(
                     color = DangerRed.copy(alpha = (1f - pulseProgress) * 0.45f),
                     radius = 40f + pulseProgress * 58f,
                     center = Offset(sx, sy)
                 )
             } else if (isSelected) {
-                drawCircle(
-                    color = pinColor.copy(alpha = (1f - pulseProgress) * 0.34f),
-                    radius = 42f + pulseProgress * 50f,
-                    center = Offset(sx, sy)
-                )
+                if (pulseProgress >= 0f) {
+                    drawCircle(
+                        color = pinColor.copy(alpha = (1f - pulseProgress) * 0.34f),
+                        radius = 42f + pulseProgress * 50f,
+                        center = Offset(sx, sy)
+                    )
+                } else {
+                    drawCircle(
+                        color = pinColor.copy(alpha = 0.18f),
+                        radius = 50f,
+                        center = Offset(sx, sy)
+                    )
+                }
             }
 
             val r = if (isSelected) 39f else 31f

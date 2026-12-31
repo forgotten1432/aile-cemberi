@@ -33,6 +33,7 @@ object AppStateRepository {
     private const val KEY_CONTACTS = "trusted_contacts"
     private const val KEY_AUTO_SHARE = "auto_cloud_share"
     private const val KEY_AUTO_FALLBACK = "auto_offline_fallback"
+    private const val KEY_BG_LISTENER = "bg_ping_listener_enabled"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -86,6 +87,7 @@ object AppStateRepository {
         val savedCode = sp.getString(KEY_FAMILY_CODE, "") ?: ""
         val savedAutoShare = sp.getBoolean(KEY_AUTO_SHARE, true)
         val savedAutoFallback = sp.getBoolean(KEY_AUTO_FALLBACK, true)
+        val savedBgListener = sp.getBoolean(KEY_BG_LISTENER, false)
 
         _myState.update {
             it.copy(
@@ -93,6 +95,7 @@ object AppStateRepository {
                 familyCode = savedCode,
                 isCloudSharing = savedAutoShare,
                 autoFallbackEnabled = savedAutoFallback,
+                backgroundListenerEnabled = savedBgListener,
                 deviceBrand = Build.MANUFACTURER.replaceFirstChar { ch -> ch.uppercase() },
                 deviceModel = Build.MODEL
             )
@@ -194,11 +197,20 @@ object AppStateRepository {
         recomputeMergedPeers()
     }
 
+    fun upsertSingleCloudLocation(peer: FamilyPeer) {
+        val next = _cloudPeers.value.filterNot { it.id == peer.id } + peer
+        _cloudPeers.value = next
+        persistPeers(KEY_CLOUD_PEERS, next)
+        recomputeMergedPeers()
+    }
+
     fun updateCloudSosAlerts(alerts: List<CloudSosAlert>) {
         _cloudSosAlerts.value = alerts
         val uid = _myState.value.uid
         val myOpen = alerts.firstOrNull { it.userId == uid && it.status == "active" }
-        _myState.update { it.copy(activeSosAlertId = myOpen?.id) }
+        if (_myState.value.activeSosAlertId != myOpen?.id) {
+            _myState.update { it.copy(activeSosAlertId = myOpen?.id) }
+        }
     }
 
     fun setCloudSharing(enabled: Boolean) {
@@ -212,21 +224,30 @@ object AppStateRepository {
         recomputeTransportMode()
     }
 
+    fun setBackgroundListenerEnabled(enabled: Boolean) {
+        _myState.update { it.copy(backgroundListenerEnabled = enabled) }
+        prefs?.edit()?.putBoolean(KEY_BG_LISTENER, enabled)?.apply()
+    }
+
     fun setManualMeshPinned(pinned: Boolean) {
         _myState.update { it.copy(manualMeshPinned = pinned) }
     }
 
     fun setLocatingState(targetId: String?, statusUg: String) {
+        val cur = _myState.value
+        if (cur.locatingTargetId == targetId && cur.locatingStatusUg == statusUg) return
         _myState.update {
             it.copy(locatingTargetId = targetId, locatingStatusUg = statusUg)
         }
     }
 
     fun setPendingCloudSync(pending: Boolean) {
+        if (_myState.value.pendingCloudSync == pending) return
         _myState.update { it.copy(pendingCloudSync = pending) }
     }
 
     fun setActiveSosAlertId(alertId: String?) {
+        if (_myState.value.activeSosAlertId == alertId) return
         _myState.update { it.copy(activeSosAlertId = alertId) }
     }
 
@@ -263,11 +284,15 @@ object AppStateRepository {
     }
 
     fun updateBattery(level: Int, isCharging: Boolean) {
+        val cur = _myState.value
+        if (cur.batteryLevel == level && cur.isCharging == isCharging) return
         _myState.update { it.copy(batteryLevel = level, isCharging = isCharging) }
     }
 
     fun updateNetwork(label: String, kind: NetworkKind) {
-        val prevKind = _myState.value.networkKind
+        val cur = _myState.value
+        if (cur.networkLabel == label && cur.networkKind == kind) return
+        val prevKind = cur.networkKind
         _myState.update { it.copy(networkLabel = label, networkKind = kind) }
         recomputeTransportMode()
         if (prevKind != kind) {
